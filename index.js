@@ -87,6 +87,26 @@ async function run() {
             const products = await productCollection.find().toArray();
             res.send(products);
         })
+        //Get all Products with pagination
+        app.get('/products_paginated', async (req, res) => {
+            const page = parseInt(req.query.page);
+            const limit = parseInt(req.query.limit);
+
+            const skip = (page - 1) * limit;
+
+            const totalProducts = await productCollection.countDocuments();
+
+            const products = await productCollection
+                .find()
+                .skip(skip)
+                .limit(limit)
+                .toArray();
+
+            res.send({
+                products,
+                totalProducts
+            });
+        });
         //Get specific product
         app.get('/product/:id', async (req, res) => {
             const id = req.params.id;
@@ -152,6 +172,26 @@ async function run() {
             const categories = await categoryCollection.find().toArray();
             res.send(categories);
         })
+        //Get all Categories with pagination
+        app.get('/categories_paginated', async (req, res) => {
+            const page = parseInt(req.query.page);
+            const limit = parseInt(req.query.limit);
+
+            const skip = (page - 1) * limit;
+
+            const totalCategories = await categoryCollection.countDocuments();
+
+            const categories = await categoryCollection
+                .find()
+                .skip(skip)
+                .limit(limit)
+                .toArray();
+
+            res.send({
+                categories,
+                totalCategories
+            });
+        });
         //Get specific Category
         app.get('/category/:name', async (req, res) => {
             const name = req.params.name;
@@ -360,6 +400,51 @@ async function run() {
             } catch (err) {
                 console.error("Error replacing banner collection:", err);
                 res.status(500).send({ error: "Internal server error" });
+            }
+        });
+
+        // Get all Divisions 
+        app.get("/divisions", async (req, res) => {
+            const response = await fetch("https://bdapis.vercel.app/geo/v2.0/divisions");
+            const data = await response.json();
+            res.send(data);
+        });
+        // Get all districts according to division
+        app.get("/districts/:divisionId", async (req, res) => {
+            try {
+                const { divisionId } = req.params;
+
+                const response = await fetch(
+                    `https://bdapis.vercel.app/geo/v2.0/districts/${divisionId}`
+                );
+
+                const data = await response.json();
+
+                res.send(data);
+            } catch (error) {
+                res.status(500).send({
+                    message: "Failed to fetch districts",
+                    error: error.message
+                });
+            }
+        });
+        // Get all upazilas according to districts
+        app.get("/upazilas/:districtId", async (req, res) => {
+            try {
+                const { districtId } = req.params;
+
+                const response = await fetch(
+                    `https://bdapis.vercel.app/geo/v2.0/upazilas/${districtId}`
+                );
+
+                const data = await response.json();
+
+                res.send(data);
+            } catch (error) {
+                res.status(500).send({
+                    message: "Failed to fetch upazilas",
+                    error: error.message,
+                });
             }
         });
 
@@ -724,7 +809,7 @@ async function run() {
         app.get('/admin/:email', async (req, res) => {
             const email = req.params.email;
             const user = await customerCollection.findOne({ email: email });
-            const isAdmin = user.role === 'admin';
+            const isAdmin = user?.role === 'admin';
             res.send({ admin: isAdmin })
         })
 
