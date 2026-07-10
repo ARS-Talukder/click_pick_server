@@ -122,6 +122,89 @@ async function run() {
             res.send(result);
 
         })
+
+        //Search Product
+        app.get("/products/search", async (req, res) => {
+            try {
+                const search = req.query.q?.trim();
+
+                if (!search) {
+                    return res.send([]);
+                }
+
+                const products = await productCollection.find({
+                    $or: [
+                        { name: { $regex: search, $options: "i" } },
+                        { category: { $regex: search, $options: "i" } },
+                        {
+                            "description.description_title": {
+                                $regex: search,
+                                $options: "i",
+                            },
+                        },
+                        {
+                            "description.description_details": {
+                                $regex: search,
+                                $options: "i",
+                            },
+                        },
+                        {
+                            "description.specificDescription.text": {
+                                $regex: search,
+                                $options: "i",
+                            },
+                        },
+                        {
+                            "whyBest.text": {
+                                $regex: search,
+                                $options: "i",
+                            },
+                        },
+                        {
+                            "productColor.text": {
+                                $regex: search,
+                                $options: "i",
+                            },
+                        },
+                    ],
+                }).toArray();
+
+                res.send(products);
+            } catch (error) {
+                console.error(error);
+                res.status(500).send({ message: "Something went wrong." });
+            }
+        });
+        // Search Autocomplete suggestions
+        app.get("/products/suggestions", async (req, res) => {
+            try {
+                const search = req.query.q?.trim();
+
+                if (!search) {
+                    return res.send([]);
+                }
+
+                const products = await productCollection.find({
+                    name: {
+                        $regex: search,
+                        $options: "i"
+                    }
+                })
+                    .limit(8)
+                    .toArray();
+
+                const suggestions = products.map(product => ({
+                    _id: product._id,
+                    name: product.name
+                }));
+
+                res.send(suggestions);
+
+            } catch (error) {
+                console.error(error);
+                res.status(500).send({ message: "Something went wrong." });
+            }
+        });
         //Add product
         app.post('/products', async (req, res) => {
             const newProduct = req.body;
