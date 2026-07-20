@@ -13,7 +13,7 @@ const port = process.env.PORT || 5000;
 app.use(cors());
 app.use(express.json());
 
-// const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.o1hre.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`;
+// const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.rgycbvm6.mongodb.net/?appName=Cluster0`;
 
 const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.gycbvm6.mongodb.net/?appName=Cluster0`;
 
@@ -128,11 +128,19 @@ async function run() {
             try {
                 const search = req.query.q?.trim();
 
+                const page = parseInt(req.query.page) || 1;
+                const limit = parseInt(req.query.limit) || 30;
+
+                const skip = (page - 1) * limit;
+
                 if (!search) {
-                    return res.send([]);
+                    return res.send({
+                        products: [],
+                        totalProducts: 0
+                    });
                 }
 
-                const products = await productCollection.find({
+                const query = {
                     $or: [
                         { name: { $regex: search, $options: "i" } },
                         { category: { $regex: search, $options: "i" } },
@@ -167,9 +175,21 @@ async function run() {
                             },
                         },
                     ],
-                }).toArray();
+                };
 
-                res.send(products);
+                const totalProducts = await productCollection.countDocuments(query);
+
+                const products = await productCollection
+                    .find(query)
+                    .skip(skip)
+                    .limit(limit)
+                    .toArray();
+
+                res.send({
+                    products,
+                    totalProducts
+                });
+
             } catch (error) {
                 console.error(error);
                 res.status(500).send({ message: "Something went wrong." });
@@ -257,8 +277,8 @@ async function run() {
         })
         //Get all Categories with pagination
         app.get('/categories_paginated', async (req, res) => {
-            const page = parseInt(req.query.page);
-            const limit = parseInt(req.query.limit);
+            const page = parseInt(req.query.page) || 1;
+            const limit = parseInt(req.query.limit) || 10;
 
             const skip = (page - 1) * limit;
 
@@ -270,19 +290,48 @@ async function run() {
                 .limit(limit)
                 .toArray();
 
+            const categoriesWithCount = await Promise.all(
+                categories.map(async (category) => {
+                    const totalProducts = await productCollection.countDocuments({
+                        category: category.name
+                    });
+
+                    return {
+                        ...category,
+                        totalProducts
+                    };
+                })
+            );
+
             res.send({
-                categories,
+                categories: categoriesWithCount,
                 totalCategories
             });
         });
-        //Get specific Category
+        //Get Products of specific Category
         app.get('/category/:name', async (req, res) => {
             const name = req.params.name;
             const query = { category: name };
             const products = await productCollection.find(query).toArray();
             res.send(products);
         })
-        //Get specific category
+        // Edit Category name of a product
+        app.patch("/product_category/:id", async (req, res) => {
+            const id = req.params.id;
+            const { category } = req.body;
+
+            const result = await productCollection.updateOne(
+                { _id: new ObjectId(id) },
+                {
+                    $set: {
+                        category,
+                    },
+                }
+            );
+
+            res.send(result);
+        });
+        //Get specific category by id
         app.get('/category_by_id/:id', async (req, res) => {
             const id = req.params.id;
             const query = { _id: new ObjectId(id) };
@@ -302,34 +351,122 @@ async function run() {
             const result = await categoryCollection.updateOne(query, updatedDoc);
             res.send(result)
         })
-        //Edit Category
+        // Edit Category
         app.patch('/edit_category/:id', async (req, res) => {
             const id = req.params.id;
+
             const query = { _id: new ObjectId(id) };
+
             const { name, img } = req.body;
-            const updatedDoc = {
-                $set: {
-                    name: name,
-                    img: img
+
+            // Find the current category
+            const oldCategory = await categoryCollection.findOne(query);
+
+            // Check if another category already has this name
+            const existingCategory = await categoryCollection.findOne({
+                _id: { $ne: new ObjectId(id) },
+                name: {
+                    $regex: new RegExp(`^${name}$`, "i")
                 }
+            });
+
+            if (existingCategory) {
+                return res.status(400).send({
+                    success: false,
+                    message: "Category name already exists."
+                });
             }
-            const result = await categoryCollection.updateOne(query, updatedDoc);
-            res.send(result)
-        })
-        //Add Category
+
+            // Update category
+            const result = await categoryCollection.updateOne(
+                query,
+                {
+                    $set: {
+                        name,
+                        img
+                    }
+                }
+            );
+
+            // Update all products if category name changed
+            if (oldCategory.name !== name) {
+                await productCollection.updateMany(
+                    { category: oldCategory.name },
+                    {
+                        $set: {
+                            category: name
+                        }
+                    }
+                );
+            }
+
+            res.send({
+                success: true,
+                result
+            });
+        });
+        // Add Category
         app.post('/categories', async (req, res) => {
             const newCategory = req.body;
+
+            // Check if category already exists (case-insensitive)
+            const existingCategory = await categoryCollection.findOne({
+                name: {
+                    $regex: new RegExp(`^${newCategory.name}$`, "i")
+                }
+            });
+
+            if (existingCategory) {
+                return res.status(400).send({
+                    success: false,
+                    message: "Category already exists."
+                });
+            }
+
             const result = await categoryCollection.insertOne(newCategory);
-            res.send(result);
-        })
+
+            res.send({
+                success: true,
+                result
+            });
+        });
         //Delete Category
         app.delete('/category-delete/:id', async (req, res) => {
             const id = req.params.id;
-            const query = { _id: new ObjectId(id) };
-            const result = await categoryCollection.deleteOne(query);
-            res.send(result);
 
-        })
+            const query = { _id: new ObjectId(id) };
+
+            // Find category
+            const category = await categoryCollection.findOne(query);
+
+            if (!category) {
+                return res.status(404).send({
+                    success: false,
+                    message: "Category not found."
+                });
+            }
+
+            // Check how many products belong to this category
+            const productCount = await productCollection.countDocuments({
+                category: category.name
+            });
+
+            // Don't allow delete if products exist
+            if (productCount > 0) {
+                return res.status(400).send({
+                    success: false,
+                    message: `This category contains ${productCount} product(s). Please move those products first.`
+                });
+            }
+
+            // Delete category
+            const result = await categoryCollection.deleteOne(query);
+
+            res.send({
+                success: true,
+                result
+            });
+        });
 
 
         //Get all Special Categories
@@ -525,18 +662,57 @@ async function run() {
                 res.send(data);
             } catch (error) {
                 res.status(500).send({
-                    message: "Failed to fetch upazilas",
+                    message: "Failed to fetch uupazilas",
                     error: error.message,
                 });
             }
         });
 
 
-        //Get all Orders
+        //Get all Orders with pagination
         app.get('/orders', async (req, res) => {
-            const orders = await orderCollection.find().toArray();
-            res.send(orders);
-        })
+            const page = parseInt(req.query.page) || 1;
+            const limit = parseInt(req.query.limit) || 20;
+
+            const skip = (page - 1) * limit;
+
+            const orders = await orderCollection
+                .find()
+                .sort({ _id: -1 })
+                .skip(skip)
+                .limit(limit)
+                .toArray();
+
+            const totalOrders = await orderCollection.countDocuments();
+
+            res.send({
+                orders,
+                totalOrders
+            });
+        });
+        //Get all orders with Pagination by date
+        app.get('/orders_paginated', async (req, res) => {
+            const page = parseInt(req.query.page) || 1;
+            const limit = parseInt(req.query.limit) || 20;
+            const date = req.query.date;
+
+            const skip = (page - 1) * limit;
+
+            const query = { date: date };
+
+            const orders = await orderCollection
+                .find(query)
+                .skip(skip)
+                .limit(limit)
+                .toArray();
+
+            const totalOrders = await orderCollection.countDocuments(query);
+
+            res.send({
+                orders,
+                totalOrders
+            });
+        });
         //Get Orders by customer email
         app.get('/order/:email', async (req, res) => {
             const email = req.params.email;
@@ -544,26 +720,77 @@ async function run() {
             const orders = await orderCollection.find(query).toArray();
             res.send(orders);
         })
-        //Get Orders by customer phone
+        // Get orders by customer phone
         app.get('/order_by_phone/:phone', async (req, res) => {
             const phone = req.params.phone;
-            const query = { phone: phone };
-            const orders = await orderCollection.find(query).toArray();
+
+            const query = {
+                phone: { $regex: phone, $options: "i" }
+            };
+
+            const orders = await orderCollection
+                .find(query)
+                .limit(10)
+                .toArray();
+
             res.send(orders);
-        })
+        });
         //Post an order
         app.post('/orders', async (req, res) => {
-            const newOrder = req.body;
-            const result = await orderCollection.insertOne(newOrder);
-            res.send(result);
-        })
-        app.delete('/order-delete/:id', async (req, res) => {
-            const id = req.params.id;
-            const query = { _id: new ObjectId(id) };
-            const result = await orderCollection.deleteOne(query);
-            res.send(result);
+            try {
+                const newOrder = req.body;
 
-        })
+                // Get latest order
+                const lastOrder = await orderCollection
+                    .find()
+                    .sort({ orderID: -1 })
+                    .limit(1)
+                    .toArray();
+
+                // First order starts from 100001
+                let orderID = 100001;
+
+                if (lastOrder.length > 0) {
+                    orderID = lastOrder[0].orderID + 1;
+                }
+
+                newOrder.orderID = orderID;
+
+                // Create order steps
+                newOrder.orderSteps = [
+                    {
+                        time: `${newOrder.date}\n${newOrder.time}`,
+                        title: "Order Placed",
+                        description: `Your order is successfully placed. Order ID ${orderID}`
+                    },
+                    {
+                        time: `${newOrder.date}\n${newOrder.time}`,
+                        title: "Processing",
+                        description: "We have received your order. Our team will confirm shortly."
+                    }
+                ];
+
+                const result = await orderCollection.insertOne(newOrder);
+
+                res.send({
+                    acknowledged: result.acknowledged,
+                    orderID
+                });
+
+            } catch (error) {
+                res.status(500).send({
+                    acknowledged: false,
+                    message: "Failed to place order."
+                });
+            }
+        });
+        // app.delete('/order-delete/:id', async (req, res) => {
+        //     const id = req.params.id;
+        //     const query = { _id: new ObjectId(id) };
+        //     const result = await orderCollection.deleteOne(query);
+        //     res.send(result);
+
+        // })
         //Edit Order State
         app.patch('/order_state/:id', async (req, res) => {
             const id = req.params.id;
